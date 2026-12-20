@@ -57,6 +57,9 @@ class JoinSystemsSpec extends AnyFunSuite with BeforeAndAfterAll {
     assert(ticks.map(_.adaptive.latenessMs).min < 3000 && ticks.last.adaptive.latenessMs > 5000)
     assert(complete(_.adaptive.matches) > complete(_.baseline.matches))
     assert(complete(_.adaptive.matches) <= 1 && complete(_.baseline.matches) <= 1)
+    // Also right after the change, before lateness has had time to rise.
+    val onset = ticks.slice(6, 14)
+    assert(sum(onset.map(_.adaptive.matches)).count >= 0.97 * sum(onset.map(_.truth)).count)
   }
 
   test("state of keys that go quiet is cleaned up") {

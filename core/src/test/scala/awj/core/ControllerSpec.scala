@@ -15,7 +15,7 @@ class ControllerSpec extends AnyFunSuite {
       Map(42L -> (hot * 500).toLong) ++ (1000L until 1000L + (500 * (1 - hot)).toLong).map(_ -> 1L))
   }
 
-  private def run(n: Int, from: (ControllerState, Plan) = (ControllerState.Initial, Plan.initial(t0, 10000, 1000)),
+  private def run(n: Int, from: (ControllerState, Plan) = (ControllerState.Initial, Plan.initial(t0, 10000, 10000, 1000)),
       start: Int = 1, f: Features = on)(s: Int => RouterStats): Vector[(ControllerState, Plan, Seq[Change])] =
     (start until start + n).scanLeft((from._1, from._2, Seq.empty[Change])) { case ((st, p, _), i) => ctl.next(st, p, s(i), f) }.tail.toVector
 

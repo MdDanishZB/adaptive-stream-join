@@ -14,21 +14,26 @@ class JoinSpec extends AnyFunSuite with ScalaCheckPropertyChecks {
     (for (a <- r; b <- s if a.key == b.key && math.abs(a.ts - b.ts) <= window) yield (a.id, b.id)).sorted
   }
 
+  /** What the join produced, plus the watermark of the batch each tuple arrived in. */
+  private case class Run(pairs: Seq[(Long, Long)], versions: Int, watermarkOf: Map[Long, (Int, Long)])
+
   /** Every batch gets a random pane size and, often, a new random split of every key. */
-  private def simulate(events: Seq[Event], window: Long, seed: Long): (Seq[(Long, Long)], Int) = {
+  private def simulate(events: Seq[Event], window: Long, seed: Long): Run = {
     val rng   = new scala.util.Random(seed)
-    var plan  = Plan.initial(events.head.ts, 500, 1000)
+    var plan  = Plan.initial(events.head.ts, window, 500, 1000)
     var state = Map.empty[(Long, Int), JoinState]
     val out   = Seq.newBuilder[(Long, Long)]
     var rest  = events
     var versions = 1
+    val seen  = Map.newBuilder[Long, (Int, Long)]
     while (rest.nonEmpty) {
       val (batch, tail) = rest.splitAt(1 + rng.nextInt(40))
       rest = tail
       val router = new Router(plan)
-      val rows   = batch.filterNot(router.isLate).flatMap(router.route)
+      batch.foreach(e => seen += e.id -> (plan.batchId.toInt -> plan.watermark))
+      val rows   = batch.filterNot(router.isTooLate).flatMap(router.route)
       rows.groupBy(x => (x.key, x.salt)).foreach { case (g, xs) =>
-        val next = GroupJoin.step(state.getOrElse(g, JoinState.Empty), xs.iterator, plan.watermark, window, plan.paneMs) {
+        val next = GroupJoin.step(state.getOrElse(g, JoinState.Empty), xs.iterator, plan) {
           (r, s) => out += ((r, s))
         }
         state = if (next.size == 0) state - g else state.updated(g, next)
@@ -45,9 +50,9 @@ class JoinSpec extends AnyFunSuite with ScalaCheckPropertyChecks {
           HotKey(k, 0, SaltPlacement.salts(k, 1 << rng.nextInt(4), P, partitionOf))
         }, now)
       }
-      plan = Plan(plan.batchId + 1, wm, plan.latenessMs, 250L << rng.nextInt(5), mr, ms, routes)
+      plan = Plan(plan.batchId + 1, window, wm, plan.latenessMs, 250L << rng.nextInt(5), mr, ms, routes)
     }
-    (out.result().sorted, versions)
+    Run(out.result().sorted, versions, seen.result())
   }
 
   test("in-order input: exactly the brute-force result, however panes and splits change") {
@@ -58,22 +63,48 @@ class JoinSpec extends AnyFunSuite with ScalaCheckPropertyChecks {
         ts += rng.nextInt(60)
         Event(rng.nextInt(2), i.toLong, rng.nextInt(3).toLong, ts)
       }
-      val (got, versions) = simulate(events, window, seed)
-      assert(versions > 1)
-      assert(got == brute(events, window))
+      val run = simulate(events, window, seed)
+      assert(run.versions > 1)
+      assert(run.pairs == brute(events, window))
     }
   }
 
   test("a pair exactly one window apart joins; one millisecond more does not") {
-    def join(gap: Long) = simulate(Seq(Event(0, 1, 0, 5000), Event(1, 2, 0, 5000 + gap)), 2000, 1)._1
+    def join(gap: Long) = simulate(Seq(Event(0, 1, 0, 5000), Event(1, 2, 0, 5000 + gap)), 2000, 1).pairs
     assert(join(2000) == Seq((1L, 2L)))
     assert(join(2001).isEmpty)
   }
 
-  test("a pane is dropped only once nothing can still join it") {
-    val p = Pane(0, 1000, 100, 900, Array(1L), Array(900L), Array.empty)
-    assert(!GroupJoin.expired(p, 2900, 2000))
-    assert(GroupJoin.expired(p, 2901, 2000))
+  // The exact rule: a pair is found if and only if the first tuple to arrive was accepted and is still
+  // held when the second arrives. Pane sizes, splits and clean-up timing must make no difference.
+  test("late input: finds every pair whose partner is still held, once, and nothing else") {
+    var tooLate = 0
+    var rescued = 0
+    forAll(Gen.choose(0L, Long.MaxValue), Gen.oneOf(500L, 2000L, 8000L), minSuccessful(500)) { (seed, window) =>
+      val rng = new scala.util.Random(seed)
+      val events = Vector.tabulate(400) { i =>
+        val ts    = 1000000L + i * 30
+        val delay = if (rng.nextInt(3) == 0) rng.nextInt(12000) else 0
+        (ts + delay, Event(rng.nextInt(2), i.toLong, rng.nextInt(3).toLong, ts))
+      }.sortBy(_._1).map(_._2)
+      val run  = simulate(events, window, seed)
+      val byId = events.map(e => e.id -> e).toMap
+      def held(e: Event, watermark: Long) = e.ts + window >= watermark
+      val want = brute(events, window).filter { case (r, s) =>
+        val (a, b) = if (run.watermarkOf(r)._1 <= run.watermarkOf(s)._1) (byId(r), byId(s)) else (byId(s), byId(r))
+        val (atA, atB) = (run.watermarkOf(a.id)._2, run.watermarkOf(b.id)._2)
+        if (b.ts < atB) rescued += 1
+        held(a, atA) && held(b, atB) && held(a, atB)
+      }
+      tooLate += brute(events, window).size - want.size
+      assert(run.pairs == want)
+    }
+    assert(tooLate > 0 && rescued > 0) // both situations were really exercised
+  }
+
+  test("a tuple is held until nothing can still join it") {
+    val plan = Plan.initial(0, 2000, 500, 1000).copy(watermark = 2900)
+    assert(plan.holds(900) && !plan.holds(899))
   }
 
   test("the oracle agrees with brute force, including late tuples") {

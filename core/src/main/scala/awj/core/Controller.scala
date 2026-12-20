@@ -22,7 +22,7 @@ object DelayHistogram {
   def upper(bucket: Int): Long   = if (bucket == 0) 0 else math.ceil(math.exp((bucket - 1) * Base)).toLong
 }
 
-/** What the router saw in one batch. Delays include tuples that were dropped as late. */
+/** What the router saw in one batch. Delays include tuples that were dropped as too late. */
 final case class RouterStats(
     rowsR: Long, rowsS: Long, dropped: Long, maxTsR: Long, maxTsS: Long,
     delays: DelayHistogram, sample: Map[Long, Long]) {
@@ -91,7 +91,7 @@ final class Controller(cfg: ControllerConfig, partitionOf: (Long, Int) => Int) {
       else (live, st.lastRouteTs, Nil)
 
     ( ControllerState(rate, shares, delays, lastRoute),
-      Plan(plan.batchId + 1, watermark, lateness, pane, maxR, maxS, routes),
+      Plan(plan.batchId + 1, plan.windowMs, watermark, lateness, pane, maxR, maxS, routes),
       why1 ++ why2 ++ why3 )
   }
 

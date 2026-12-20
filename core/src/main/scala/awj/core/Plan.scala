@@ -6,16 +6,22 @@ final case class HotKey(key: Long, share: Double, salts: Seq[Int])
 /** One generation of hot-key routing. `maxTs` is the newest event time stored under it. */
 final case class RouteVersion(ver: Int, hot: Seq[HotKey], maxTs: Long)
 
-/** All settings used by one micro-batch. The last entry of `routes` is the current version. */
+/**
+  * All settings used by one micro-batch. The last entry of `routes` is the current version.
+  *
+  * The watermark decides what is still held: a tuple stays in memory, and can be matched, while
+  * `ts + windowMs >= watermark`. Lateness is how far the watermark trails the newest tuples.
+  */
 final case class Plan(
-    batchId: Long, watermark: Long, latenessMs: Long, paneMs: Long,
+    batchId: Long, windowMs: Long, watermark: Long, latenessMs: Long, paneMs: Long,
     maxTsR: Long, maxTsS: Long, routes: Seq[RouteVersion]) {
   def route: RouteVersion = routes.last
+  def holds(ts: Long): Boolean = ts + windowMs >= watermark
 }
 
 object Plan {
-  def initial(startTs: Long, latenessMs: Long, paneMs: Long): Plan =
-    Plan(0, startTs - 60000, latenessMs, paneMs, startTs, startTs, Seq(RouteVersion(0, Nil, startTs)))
+  def initial(startTs: Long, windowMs: Long, latenessMs: Long, paneMs: Long): Plan =
+    Plan(0, windowMs, startTs - 60000, latenessMs, paneMs, startTs, startTs, Seq(RouteVersion(0, Nil, startTs)))
 }
 
 /** Picks salts for a key that land on different partitions, starting with salt 0. */
@@ -47,7 +53,12 @@ final class Router(plan: Plan) {
       }.toArray
     }.toMap
 
-  def isLate(e: Event): Boolean = e.ts < plan.watermark
+  /**
+    * Whether a tuple is too late to match anything still held. Spark's join already rejects tuples
+    * behind the watermark, but partners up to one window older are kept, so most of those tuples
+    * still have matches waiting.
+    */
+  def isTooLate(e: Event): Boolean = !plan.holds(e.ts)
 
   def route(e: Event): Seq[Routed] = hot.get(e.key) match {
     case None => Seq(row(e, 0, Router.AnyVersion, store = true))

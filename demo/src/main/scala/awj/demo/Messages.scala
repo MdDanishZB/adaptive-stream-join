@@ -8,7 +8,7 @@ final case class SystemView(
     matches: Long,
     exact: Boolean,         // same pairs as the true result, checked by fingerprint
     stateRows: Long,        // tuples held in the state store
-    dropped: Long,          // tuples rejected as too late
+    dropped: Long,          // tuples rejected as too late to match anything
     latenessMs: Long,
     work: Seq[Long],        // per partition: tuples received + matches produced
     partitionMs: Seq[Double])

@@ -22,7 +22,7 @@ object Guide {
       "Same burst, but our hot-key splitting is off, and our busiest partition is overloaded again. We still lead the baseline, because most of our speed comes from how our operator stores its data.",
       Workload(20000, 1.5, 0, 0), on.copy(skew = false), 20),
     Step("Late data",
-      "Back to normal load, but 30% of tuples arrive late. The baseline keeps losing matches beyond its fixed limit. The adaptive join loses some at first, then waits longer and holds more data to keep them.",
+      "Back to normal load, but 30% of tuples arrive late. The baseline rejects every tuple beyond its fixed limit. The adaptive join still matches them with what it holds, and starts waiting longer, which means holding more data.",
       Workload(5000, 0, 0.3, 5000), on, 50)
   )
 }

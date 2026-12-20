@@ -34,11 +34,11 @@ final class AdaptiveJoin(spark: SparkSession, cfg: JoinConfig, dir: String, star
   private val input   = MemoryStream[Event](cfg.inputPartitions)
   private val outcome = new AtomicReference[BatchResult]()
 
-  PlanStore.write(plans, Plan.initial(startTs, cfg.fixedLatenessMs, 1000))
+  PlanStore.write(plans, Plan.initial(startTs, cfg.windowMs, cfg.fixedLatenessMs, 1000))
 
   private val query: StreamingQuery = {
     // Local copies, so that Spark does not try to serialise this object.
-    val (planDir, window, stats, size) = (plans, cfg.windowMs, routed, stored)
+    val (planDir, stats, size) = (plans, routed, stored)
     input.toDS()
       .mapPartitions(AdaptiveJoin.route(_, planDir, stats))
       // Spark's own watermark follows the controller's: every tuple carries the logical watermark as
@@ -46,7 +46,7 @@ final class AdaptiveJoin(spark: SparkSession, cfg: JoinConfig, dir: String, star
       .withWatermark("clock", "1 second")
       .groupByKey(r => GroupKey(r.key, r.salt))
       .flatMapGroupsWithState[JoinState, Joined](OutputMode.Append(), GroupStateTimeout.EventTimeTimeout()) {
-        (_, rows, state) => AdaptiveJoin.join(rows, state, planDir, window, size)
+        (_, rows, state) => AdaptiveJoin.join(rows, state, planDir, size)
       }
       .writeStream
       .queryName("adaptive")
@@ -98,7 +98,7 @@ object AdaptiveJoin {
       val b = DelayHistogram.bucket(newest(e.stream) - e.ts)
       delays(b) = delays.getOrElse(b, 0L) + 1
       if (e.stream == Streams.R && (Hash.mix(e.id) & SampleMask) == 0) sample(e.key) = sample.getOrElse(e.key, 0L) + 1
-      if (router.isLate(e)) { dropped += 1; Nil } else router.route(e)
+      if (router.isTooLate(e)) { dropped += 1; Nil } else router.route(e)
     }
     // Reported once the partition has been fully routed.
     out ++ new Iterator[Routed] {
@@ -113,18 +113,18 @@ object AdaptiveJoin {
     }
   }
 
-  private def join(rows: Iterator[Routed], state: GroupState[JoinState], plans: String, windowMs: Long,
+  private def join(rows: Iterator[Routed], state: GroupState[JoinState], plans: String,
       stored: LongAccumulator): Iterator[Joined] = {
     val plan   = PlanStore.current(plans)._1
     val before = state.getOption.getOrElse(JoinState.Empty)
     val out    = mutable.ArrayBuffer.empty[Joined]
-    val after  = GroupJoin.step(before, rows, plan.watermark, windowMs, plan.paneMs)((r, s) => out += Joined(r, s))
+    val after  = GroupJoin.step(before, rows, plan)((r, s) => out += Joined(r, s))
     stored.add(after.size.toLong - before.size)
     if (after.size == 0) state.remove()
     else {
       state.update(after)
       // Wake up when the oldest pane expires, so keys that go quiet do not hold state for ever.
-      val expiry = (after.r.iterator ++ after.s.iterator).map(_.maxTs).min + windowMs + 1
+      val expiry = (after.r.iterator ++ after.s.iterator).map(_.maxTs).min + plan.windowMs + 1
       state.setTimeoutTimestamp(math.max(expiry, state.getCurrentWatermarkMs() + 1))
     }
     out.iterator

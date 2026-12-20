@@ -53,8 +53,8 @@ Click **Start guided demo**. Captions on screen explain each step.
 | 1. Steady load | Normal input | Green tick: both outputs are identical. Ours holds about 40% fewer tuples by the end |
 | 2. Hot key | One key gets 38% of stream R | Work per partition: one tall orange bar, level blue bars |
 | 3. Burst | Four times the input | The baseline crosses the "keeping up" line; ours stays under it |
-| 4. Splitting switched off | Same burst, our splitting off | Our tall bar comes back. Batches usually get a little slower, but we still lead |
-| 5. Late data | 30% of tuples arrive late | The baseline settles near 94% of matches (95% on the cluster); ours dips, then returns to 100% |
+| 4. Splitting switched off | Same burst, our splitting off | Our tall bar comes back, and we still lead. Batch time rises a little in some runs and not in others |
+| 5. Late data | 30% of tuples arrive late | The baseline settles near 94% of matches. Ours stays above 98% in every batch and returns to 100% |
 
 Afterwards, use the sliders to take requests from the audience.
 
@@ -88,15 +88,17 @@ Every live session is also recorded in `.runtime/recordings/`.
 
 **Is the comparison fair?** Both joins get the same tuples, cores, partitions, state store and sink. They run one after the other, so they never compete for the CPU, and swap order every batch.
 
-**Where does the speed come from?** Mostly from how our operator stores its data: it keeps compact blocks in one store, while Spark's join uses several. Hot-key splitting adds a smaller gain, visible under heavy load. Step 4 shows the two apart.
+**Where does the speed come from?** Mostly from how our operator stores its data: it keeps compact blocks in one store, while Spark's join uses several. Hot-key splitting reliably evens out the partitions, but its effect on batch time is small and varies between runs. Step 4 shows the two apart.
 
 **How do you know the output is right?** A separate calculation finds the true result for every batch. The count and a fingerprint of all pairs must match exactly.
 
-**What are the downsides?** When data suddenly turns late, our join loses some matches until it adapts. In a short spell of late data it can lose more in total than the baseline does. Waiting longer for late tuples then means holding more data than the baseline.
+**What are the downsides?** Waiting longer for late tuples means holding more data: about 80% more than the baseline in step 5. A few matches are still lost in the first seconds after data turns late.
+
+**How does it handle late tuples?** Spark's join rejects any tuple behind its limit. Ours accepts it if anything still held could match it, because partners are kept for the whole window. Lateness tuning then decides how much longer to keep them.
 
 ## How it works
 
-1. The **router** drops tuples that are too late, samples keys, and sends each tuple to its group. Hot keys are spread over several groups.
+1. The **router** drops tuples that are too late to match anything, samples keys, and sends each tuple to its group. Hot keys are spread over several groups.
 2. The **join** stores each group's tuples in time blocks (panes) and matches new tuples against them.
 3. After each batch, the **controller** sets the next batch's lateness, pane size and key splits.
 
@@ -116,4 +118,4 @@ See [BUILD_PLAN.md](BUILD_PLAN.md) for the design and what comes next.
 ./sbt test
 ```
 
-They compare the join with a brute-force join on 500 random inputs, and check every batch of both Spark queries against the true result.
+They compare the join with a brute-force join on 1,000 random inputs, half of them with late data, and check every batch of both Spark queries against the true result.

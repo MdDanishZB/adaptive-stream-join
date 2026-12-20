@@ -31,7 +31,13 @@ final case class Routed(
 
 final case class Joined(rId: Long, sId: Long)
 
-/** The join inside one group: evict, then R against old S, then S against all R. */
+/**
+  * The join inside one group: evict, then R against old S, then S against all R.
+  *
+  * Panes are evicted whole, so one may still contain tuples that are no longer held according to the
+  * plan. Those are skipped, which keeps the result independent of pane sizes and of when Spark happens
+  * to clean a group up.
+  */
 object GroupJoin {
 
   private final class Block(val start: Long, val len: Long, var minTs: Long, var maxTs: Long,
@@ -72,14 +78,16 @@ object GroupJoin {
       block.add(id, t, ver, versioned)
     }
 
-    def probe(t: Long, windowMs: Long)(hit: (Long, Int) => Unit): Unit = {
+    def probe(t: Long, plan: Plan)(hit: (Long, Int) => Unit): Unit = {
+      val oldest = math.max(t - plan.windowMs, plan.watermark - plan.windowMs)
+      val newest = t + plan.windowMs
       var b = 0
       while (b < blocks.length) {
         val block = blocks(b)
-        if (block.maxTs >= t - windowMs && block.minTs <= t + windowMs) {
+        if (block.maxTs >= oldest && block.minTs <= newest) {
           var i = 0
           while (i < block.n) {
-            if (math.abs(block.ts(i) - t) <= windowMs) hit(block.ids(i), if (versioned) block.vers(i) else 0)
+            if (block.ts(i) >= oldest && block.ts(i) <= newest) hit(block.ids(i), if (versioned) block.vers(i) else 0)
             i += 1
           }
         }
@@ -88,22 +96,20 @@ object GroupJoin {
     }
   }
 
-  def expired(p: Pane, watermark: Long, windowMs: Long): Boolean = p.maxTs + windowMs < watermark
-
-  def step(state: JoinState, rows: Iterator[Routed], watermark: Long, windowMs: Long, paneMs: Long)(
+  def step(state: JoinState, rows: Iterator[Routed], plan: Plan)(
       emit: (Long, Long) => Unit): JoinState = {
-    val r = new Side(state.r.filterNot(expired(_, watermark, windowMs)), versioned = false, paneMs)
-    val s = new Side(state.s.filterNot(expired(_, watermark, windowMs)), versioned = true, paneMs)
+    val r = new Side(state.r.filter(p => plan.holds(p.maxTs)), versioned = false, plan.paneMs)
+    val s = new Side(state.s.filter(p => plan.holds(p.maxTs)), versioned = true, plan.paneMs)
     val (rs, ss) = rows.toVector.partition(_.stream == Streams.R)
 
     rs.foreach { x =>
-      s.probe(x.ts, windowMs) { (id, ver) =>
+      s.probe(x.ts, plan) { (id, ver) =>
         if (x.probeVer == Router.AnyVersion || x.probeVer == ver) emit(x.id, id)
       }
     }
     rs.foreach(x => if (x.store) r.add(x.id, x.ts, 0))
     ss.foreach { x =>
-      r.probe(x.ts, windowMs)((id, _) => emit(id, x.id))
+      r.probe(x.ts, plan)((id, _) => emit(id, x.id))
       if (x.store) s.add(x.id, x.ts, x.ver)
     }
     JoinState(r.blocks.iterator.map(_.toPane).toVector, s.blocks.iterator.map(_.toPane).toVector)

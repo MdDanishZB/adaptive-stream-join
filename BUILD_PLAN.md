@@ -46,12 +46,21 @@ Each figure comes from one short run, so treat it as a guide, not a benchmark re
 
 Timings vary much more here than in local mode. In an earlier run with 1-second batches, ours was no faster with splitting on than off, so the effect of splitting on the cluster still needs repeated runs.
 
-**Known weakness, measured in the late-data step:** because lateness falls to about 0.5 s in calm periods, our join loses matches when data first turns late. Over that whole 50-second step on the cluster it found 94.9% of matches against the baseline's 97.2%, although it reached 100% by the end and the baseline did not. Possible fixes are a higher minimum lateness or raising it faster.
+**Late data, fixed.** The first version rejected every tuple behind the watermark, as Spark does. Because lateness falls to about 0.5 s in calm periods, it lost many matches when data first turned late. A tuple is now accepted if anything still held could match it. Local guided run, whole 50-second late-data step:
+
+| | Baseline | Ours before | Ours now |
+|---|---:|---:|---:|
+| Matches found | 96.2% | 96.4% | 99.7% |
+| Tuples held at the end | 194K | 348K | 348K |
+
+This gain comes from the acceptance rule, not from adapting, so the ablation must include a version with lateness tuning off. The cluster figures above and `recordings/cluster-demo.tsv` were taken before this change.
+
+**Effect of splitting on time:** in the latest local run, the burst took 516 ms with splitting and 519 ms without. It balances partitions every time, but a time saving is not yet established.
 
 Two conclusions matter for the report:
 
 1. **Most of the speed lead comes from how our operator stores state, not from adapting.** Always show the "adaptation off" version next to the other two.
-2. **Splitting only saves time under heavy load.** Below that, it evens out the partitions but its extra copies cost about as much as it saves.
+2. **Splitting evens out the partitions, but its time saving is small and not consistent.** Its extra copies cost about as much as it saves. Repeated runs must settle this.
 
 The Phase 2 decision gate is passed: the custom operator is faster than the baseline, so the `transformWithState` fallback is not needed for now.
 
@@ -294,7 +303,7 @@ This is a simple model: each input tuple and each match costs one unit. Real cos
 - **Rule:** `L = clamp(1.2 × p99.5 of delay over the last 10 batches, 0.5 s, 30 s)`.
 - Raise `L` immediately; lower it by at most 20% per batch.
 - **Logical watermark:** `max(previous, min(maxTs_R, maxTs_S) − L)`. It never moves backwards.
-- Drop tuples older than the watermark. Raising `L` only helps from then on, because evicted tuples are gone.
+- A tuple is held, and accepted, while `ts + W ≥ watermark`. Tuples behind the watermark can therefore still match partners in memory. Raising `L` only helps from then on, because evicted tuples are gone.
 
 State is approximately `2λ(W + L)` tuples. At 5,000/s with `W = 10 s`, lowering `L` from 10 s to 2 s reduces it from 200,000 to 120,000 tuples, a **40% reduction**. This is the main memory hypothesis to test.
 
