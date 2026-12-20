@@ -54,7 +54,7 @@ Click **Start guided demo**. Captions on screen explain each step.
 | 2. Hot key | One key gets 38% of stream R | Work per partition: one tall orange bar, level blue bars |
 | 3. Burst | Four times the input | The baseline crosses the "keeping up" line; ours stays under it |
 | 4. Splitting switched off | Same burst, our splitting off | Our tall bar comes back, and we still lead. Batch time rises a little in some runs and not in others |
-| 5. Late data | 30% of tuples arrive late | The baseline settles near 94% of matches. Ours stays above 98% in every batch and returns to 100% |
+| 5. Late data | 30% of tuples arrive late | The baseline settles near 94% of matches. Ours dips slightly at first (98% in its worst batch, 97% on the cluster) and returns to 100% |
 
 Afterwards, use the sliders to take requests from the audience.
 

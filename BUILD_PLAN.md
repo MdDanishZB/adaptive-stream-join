@@ -39,23 +39,24 @@ Each figure comes from one short run, so treat it as a guide, not a benchmark re
 
 | Step | Baseline | Ours |
 |---|---:|---:|
-| Steady load | 1,207 ms | 1,031 ms |
-| Hot key | 1,160 ms | 647 ms |
-| Burst, 20,000/s | 3,394 ms | 938 ms |
-| Burst, splitting off | 3,834 ms | 1,234 ms |
+| Steady load | 1,104 ms | 642 ms |
+| Hot key | 2,053 ms | 641 ms |
+| Burst, 20,000/s | 3,099 ms | 836 ms |
+| Burst, splitting off | 4,067 ms | 1,327 ms |
 
 Timings vary much more here than in local mode. In an earlier run with 1-second batches, ours was no faster with splitting on than off, so the effect of splitting on the cluster still needs repeated runs.
 
-**Late data, fixed.** The first version rejected every tuple behind the watermark, as Spark does. Because lateness falls to about 0.5 s in calm periods, it lost many matches when data first turned late. A tuple is now accepted if anything still held could match it. Local guided run, whole 50-second late-data step:
+**Late data, fixed.** The first version rejected every tuple behind the watermark, as Spark does. Because lateness falls to about 0.5 s in calm periods, it lost many matches when data first turned late. A tuple is now accepted if anything still held could match it. Whole 50-second late-data step of the guided demo:
 
 | | Baseline | Ours before | Ours now |
 |---|---:|---:|---:|
-| Matches found | 96.2% | 96.4% | 99.7% |
-| Tuples held at the end | 194K | 348K | 348K |
+| Matches found, local | 96.2% | 96.4% | 99.7% |
+| Matches found, cluster | 97.2% | 94.9% | 99.3% |
+| Tuples held at the end, local | 194K | 348K | 348K |
 
-This gain comes from the acceptance rule, not from adapting, so the ablation must include a version with lateness tuning off. The cluster figures above and `recordings/cluster-demo.tsv` were taken before this change.
+This gain comes from the acceptance rule, not from adapting, so the ablation must include a version with lateness tuning off.
 
-**Effect of splitting on time:** in the latest local run, the burst took 516 ms with splitting and 519 ms without. It balances partitions every time, but a time saving is not yet established.
+**Effect of splitting on time:** in the latest local run, the burst took 516 ms with splitting and 519 ms without. On the cluster, both runs with 2-second batches were faster with splitting (938 against 1,234 ms, then 836 against 1,327 ms), but the steps are not directly comparable: the one without splitting runs second, with more data already held. It balances partitions every time, but a time saving is not yet established.
 
 Two conclusions matter for the report:
 
