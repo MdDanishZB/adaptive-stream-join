@@ -1,0 +1,95 @@
+package awj.core
+
+import org.scalacheck.Gen
+import org.scalatest.funsuite.AnyFunSuite
+import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks
+
+/** Runs routing and group join together, as Spark would, and compares with a brute-force join. */
+class JoinSpec extends AnyFunSuite with ScalaCheckPropertyChecks {
+  private val P = 8
+  private def partitionOf(k: Long, s: Int) = (Hash.mix(k * 31 + s) >>> 1).toInt % P match { case x if x < 0 => x + P; case x => x }
+
+  private def brute(events: Seq[Event], window: Long) = {
+    val (r, s) = events.partition(_.stream == Streams.R)
+    (for (a <- r; b <- s if a.key == b.key && math.abs(a.ts - b.ts) <= window) yield (a.id, b.id)).sorted
+  }
+
+  /** Every batch gets a random pane size and, often, a new random split of every key. */
+  private def simulate(events: Seq[Event], window: Long, seed: Long): (Seq[(Long, Long)], Int) = {
+    val rng   = new scala.util.Random(seed)
+    var plan  = Plan.initial(events.head.ts, 500, 1000)
+    var state = Map.empty[(Long, Int), JoinState]
+    val out   = Seq.newBuilder[(Long, Long)]
+    var rest  = events
+    var versions = 1
+    while (rest.nonEmpty) {
+      val (batch, tail) = rest.splitAt(1 + rng.nextInt(40))
+      rest = tail
+      val router = new Router(plan)
+      val rows   = batch.filterNot(router.isLate).flatMap(router.route)
+      rows.groupBy(x => (x.key, x.salt)).foreach { case (g, xs) =>
+        val next = GroupJoin.step(state.getOrElse(g, JoinState.Empty), xs.iterator, plan.watermark, window, plan.paneMs) {
+          (r, s) => out += ((r, s))
+        }
+        state = if (next.size == 0) state - g else state.updated(g, next)
+      }
+      def max(s: Int, old: Long) = (batch.filter(_.stream == s).map(_.ts) :+ old).max
+      val (mr, ms) = (max(0, plan.maxTsR), max(1, plan.maxTsS))
+      val now      = math.max(mr, ms)
+      val wm       = math.max(plan.watermark, math.min(mr, ms) - plan.latenessMs)
+      val cur      = plan.route.copy(maxTs = now)
+      val live     = plan.routes.init.filter(_.maxTs + window >= wm) :+ cur
+      val routes = if (rng.nextInt(3) > 0) live else {
+        versions += 1
+        live :+ RouteVersion(cur.ver + 1, (0L until 3L).map { k =>
+          HotKey(k, 0, SaltPlacement.salts(k, 1 << rng.nextInt(4), P, partitionOf))
+        }, now)
+      }
+      plan = Plan(plan.batchId + 1, wm, plan.latenessMs, 250L << rng.nextInt(5), mr, ms, routes)
+    }
+    (out.result().sorted, versions)
+  }
+
+  test("in-order input: exactly the brute-force result, however panes and splits change") {
+    forAll(Gen.choose(0L, Long.MaxValue), Gen.oneOf(500L, 2000L, 8000L), minSuccessful(500)) { (seed, window) =>
+      val rng = new scala.util.Random(seed)
+      var ts  = 1000000L
+      val events = Vector.tabulate(400) { i =>
+        ts += rng.nextInt(60)
+        Event(rng.nextInt(2), i.toLong, rng.nextInt(3).toLong, ts)
+      }
+      val (got, versions) = simulate(events, window, seed)
+      assert(versions > 1)
+      assert(got == brute(events, window))
+    }
+  }
+
+  test("a pair exactly one window apart joins; one millisecond more does not") {
+    def join(gap: Long) = simulate(Seq(Event(0, 1, 0, 5000), Event(1, 2, 0, 5000 + gap)), 2000, 1)._1
+    assert(join(2000) == Seq((1L, 2L)))
+    assert(join(2001).isEmpty)
+  }
+
+  test("a pane is dropped only once nothing can still join it") {
+    val p = Pane(0, 1000, 100, 900, Array(1L), Array(900L), Array.empty)
+    assert(!GroupJoin.expired(p, 2900, 2000))
+    assert(GroupJoin.expired(p, 2901, 2000))
+  }
+
+  test("the oracle agrees with brute force, including late tuples") {
+    val src    = new WorkloadSource(3, 20, 1000000L, 5000)
+    val ticks  = Vector.fill(15)(src.tick(Workload(60, 1, 0.3, 1500), 1000))
+    val oracle = new Oracle(2000, 5000)
+    val got    = ticks.map(oracle.add).foldLeft(Matches.Empty)(_ + _)
+    val want   = brute(ticks.flatten, 2000)
+    assert(got == Matches(want.size.toLong, want.map { case (r, s) => Hash.pair(r, s) }.sum))
+  }
+
+  test("salts land on different partitions and shorter lists are prefixes of longer ones") {
+    for (k <- 0L until 200L) {
+      val all = SaltPlacement.salts(k, 8, P, partitionOf)
+      assert(all.head == 0 && all.map(partitionOf(k, _)).toSet.size == 8)
+      assert(SaltPlacement.salts(k, 2, P, partitionOf) == all.take(2))
+    }
+  }
+}

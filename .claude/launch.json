@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "demo", "runtimeExecutable": "./run-demo.sh", "runtimeArgs": [], "port": 8080 }
+  ]
+}

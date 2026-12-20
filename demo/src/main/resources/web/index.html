@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Adaptive stream join: live demo</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div>
+    <h1>Adaptive windowed stream join</h1>
+    <p id="subtitle">Spark's built-in join and our adaptive join, running on the same data</p>
+  </div>
+  <div class="actions">
+    <span id="phase" class="pill" role="status">Connecting</span>
+    <button id="guide" class="primary">Start guided demo</button>
+    <button id="pause">Pause</button>
+    <button id="theme" aria-label="Switch between light and dark">Dark</button>
+  </div>
+</header>
+
+<section id="step" hidden aria-live="polite">
+  <div class="step-count" id="step-count"></div>
+  <div><h2 id="step-title"></h2><p id="step-caption"></p></div>
+  <div class="track"><div id="step-progress"></div></div>
+</section>
+
+<div class="layout">
+  <aside aria-label="Controls">
+    <fieldset id="input-controls">
+      <legend>Input</legend>
+      <label for="rate">Tuples per second, per stream <output id="rate-out"></output></label>
+      <input type="range" id="rate" min="1000" max="20000" step="1000">
+      <label for="zipf">Hot-key skew <output id="zipf-out"></output></label>
+      <input type="range" id="zipf" min="0" max="1.6" step="0.1">
+      <label for="late">Tuples that arrive late <output id="late-out"></output></label>
+      <input type="range" id="late" min="0" max="50" step="5">
+      <label for="delay">Average delay when late <output id="delay-out"></output></label>
+      <input type="range" id="delay" min="500" max="8000" step="500">
+    </fieldset>
+    <fieldset id="feature-controls">
+      <legend>Adaptation</legend>
+      <label class="check"><input type="checkbox" id="lateness"> Lateness tuning</label>
+      <label class="check"><input type="checkbox" id="skew"> Hot-key splitting</label>
+      <label class="check"><input type="checkbox" id="panes"> Adaptive panes</label>
+    </fieldset>
+    <fieldset id="baseline-controls">
+      <legend>Baseline</legend>
+      <label for="fixed">Fixed lateness</label>
+      <select id="fixed">
+        <option value="2000">2 seconds</option>
+        <option value="5000">5 seconds</option>
+        <option value="10000">10 seconds</option>
+        <option value="30000">30 seconds</option>
+      </select>
+      <button id="restart">Apply and restart</button>
+    </fieldset>
+    <p id="control-error" role="alert"></p>
+    <p class="note" id="setup"></p>
+  </aside>
+
+  <main>
+    <div id="waiting"><div class="spinner" aria-hidden="true"></div><p id="waiting-text">Connecting to the demo</p></div>
+    <div id="board" hidden>
+      <div class="legend"><span><i class="key b"></i>Baseline (Spark built-in)</span><span><i class="key a"></i>Adaptive (ours)</span></div>
+      <section class="tiles" id="tiles" aria-label="Latest results"></section>
+      <p id="verdict"></p>
+      <section class="charts">
+        <figure><figcaption>Batch time <small>for 1 second of data</small></figcaption><div class="chart" id="c-ms"></div></figure>
+        <figure><figcaption>Work per partition <small>tuples in + matches out</small></figcaption><div class="chart" id="c-work"></div></figure>
+        <figure><figcaption>Tuples held in memory</figcaption><div class="chart" id="c-state"></div></figure>
+        <figure><figcaption>Matches found <small>share of the true result, last 10</small></figcaption><div class="chart" id="c-found"></div></figure>
+        <figure><figcaption>Lateness <small>how long each join waits for late tuples</small></figcaption><div class="chart" id="c-late"></div></figure>
+        <div class="card">
+          <h3>Controller decisions</h3>
+          <dl id="settings"></dl>
+          <ol id="log" tabindex="0" aria-label="Changes made by the controller, newest first"></ol>
+        </div>
+      </section>
+      <details>
+        <summary>Show the numbers</summary>
+        <div class="scroll"><table id="table"></table></div>
+      </details>
+    </div>
+  </main>
+</div>
+<div id="tip" role="tooltip" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

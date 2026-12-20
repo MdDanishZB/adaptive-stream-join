@@ -1,0 +1,10 @@
+target/
+.bsp/
+.idea/
+.metals/
+.vscode/
+.DS_Store
+project/.launcher/
+project/project/
+# Spark checkpoints and state written while the demo runs
+.runtime/
