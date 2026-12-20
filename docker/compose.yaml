@@ -1,0 +1,47 @@
+# A small Hadoop cluster on one machine: one master, two workers, and the demo as a YARN application.
+name: stream-join
+
+x-node: &node
+  image: stream-join-cluster
+  pull_policy: never # built by the master service below
+  networks: [cluster]
+
+services:
+  master: # HDFS NameNode, YARN ResourceManager
+    <<: *node
+    build: .
+    hostname: master
+    command: master
+    ports: ["127.0.0.1:9870:9870", "127.0.0.1:8088:8088"]
+    healthcheck:
+      # Ready once both workers have joined HDFS and YARN.
+      test: ["CMD-SHELL", "hdfs dfsadmin -report 2>/dev/null | grep -q 'Live datanodes (2)' && yarn node -list 2>/dev/null | grep -q 'Total Nodes:2'"]
+      interval: 5s
+      timeout: 20s
+      retries: 30
+
+  worker1: &worker # HDFS DataNode, YARN NodeManager
+    <<: *node
+    hostname: worker1
+    command: worker
+    depends_on: [master]
+
+  worker2:
+    <<: *worker
+    hostname: worker2
+
+  demo: # Spark driver and dashboard
+    <<: *node
+    hostname: demo
+    depends_on: { master: { condition: service_healthy } }
+    ports: ["127.0.0.1:${DEMO_PORT:-8080}:8080"]
+    volumes:
+      - ../demo/target/cluster:/app:ro
+      - ../.runtime/recordings:/work/.runtime/recordings
+      - ../demo/src/main/resources/log4j2.properties:/opt/spark/conf/log4j2.properties:ro
+    command: >-
+      spark-submit --class awj.demo.Main --jars /app/awj-core.jar,/app/awj-spark-jobs.jar /app/awj-demo.jar
+      --host 0.0.0.0 --state-dir hdfs://master:8020/stream-join --tick-seconds 2
+
+networks:
+  cluster:

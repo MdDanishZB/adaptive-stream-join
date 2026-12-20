@@ -15,6 +15,7 @@ const pct = n => (n >= 1 ? "100" : Math.min(n * 100, 99.9).toFixed(1)) + "%";
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 // ---------- derived values ----------
+const at = t => t.tick * status.tickSeconds + " s";   // event time at the end of a batch
 const busiest = w => { const sum = w.reduce((a, b) => a + b, 0); return sum ? Math.max(...w) * w.length / sum : 1; };
 function found(i, name) {
   let got = 0, all = 0;
@@ -58,15 +59,15 @@ function lineChart(el, { value, fmt, axis = fmt, min = 0, max, ref }) {
   let ly = ends.map(e => e.y);
   if (ly[1] - ly[0] < 15) { const m = Math.min(Math.max((ly[0] + ly[1]) / 2, T + 8), H - B - 8); ly = [m - 7.5, m + 7.5]; }
   ends.forEach((e, i) => s += `<circle cx="${x(view.length - 1)}" cy="${e.y}" r="4" fill="var(--${SERIES[e.k][2]})" stroke="var(--surface)" stroke-width="2"/><text class="end" x="${x(view.length - 1) + 9}" y="${ly[i] + 4}">${fmt(e.v)}</text>`);
-  s += `<text x="${L}" y="${H - 5}">${view[0].tick} s</text>`;
-  if (view.length > 20) s += `<text x="${x(view.length - 1)}" y="${H - 5}" text-anchor="end">${view.at(-1).tick} s</text>`;
+  s += `<text x="${L}" y="${H - 5}">${at(view[0])}</text>`;
+  if (view.length > 8) s += `<text x="${x(view.length - 1)}" y="${H - 5}" text-anchor="end">${at(view.at(-1))}</text>`;
   s += `<line class="cross" y1="${T}" y2="${H - B}" stroke="var(--ink-2)" visibility="hidden"/>`;
   el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(el.previousElementSibling.textContent)}. Latest: ${data.map((d, k) => SERIES[k][1] + " " + fmt(d.at(-1))).join(", ")}">${s}</svg>`;
   el.hover = (mx) => {
     const i = Math.min(view.length - 1, Math.max(0, Math.round((mx - L) / (x(1) - x(0)))));
     const line = el.querySelector(".cross");
     line.setAttribute("x1", x(i)); line.setAttribute("x2", x(i)); line.setAttribute("visibility", "visible");
-    const title = `${view[i].tick} s${view[i].step ? " · " + esc(view[i].step) : ""}`;
+    const title = `${at(view[i])}${view[i].step ? " · " + esc(view[i].step) : ""}`;
     return tipRows(title, SERIES.map(([, n, c], k) => [n, c, fmt(data[k][i])]).concat(ref ? [[ref.name, null, fmt(ref.at)]] : []));
   };
   rehover(el);
@@ -145,7 +146,7 @@ function render() {
     ? `<b>✓ Both outputs match the true result exactly</b> (${int(t.truth)} matches in this batch)`
     : `<b>✗ Late tuples were missed in this batch:</b> ${int(t.truth - b.matches)} matches by the baseline, ${int(t.truth - a.matches)} by the adaptive join, out of ${int(t.truth)}`;
 
-  lineChart($("c-ms"), { value: (j, n) => ticks[j][n].ms, fmt: ms, axis: int, ref: { at: 1000, name: "Keeping up", label: "Keeping up: 1,000 ms" } });
+  lineChart($("c-ms"), { value: (j, n) => ticks[j][n].ms, fmt: ms, axis: int, ref: { at: 1000 * status.tickSeconds, name: "Keeping up", label: `Keeping up: ${ms(1000 * status.tickSeconds)}` } });
   barChart($("c-work"));
   lineChart($("c-state"), { value: (j, n) => ticks[j][n].stateRows, fmt: compact });
   lineChart($("c-found"), { value: found, fmt: pct, axis: v => +(v * 100).toFixed(1) + "%", max: 1, min: lo => lo >= .96 ? .96 : lo >= .9 ? .9 : lo >= .8 ? .8 : 0 });
@@ -159,7 +160,7 @@ function render() {
 
   const log = [];
   for (let j = i; j >= 0 && log.length < 40; j--) for (const c of ticks[j].settings.changes)
-    log.push(`<li><time>${ticks[j].tick} s</time><b>${c.setting[0].toUpperCase() + c.setting.slice(1)}</b> ${esc(c.text)}</li>`);
+    log.push(`<li><time>${at(ticks[j])}</time><b>${c.setting[0].toUpperCase() + c.setting.slice(1)}</b> ${esc(c.text)}</li>`);
   $("log").innerHTML = log.join("") || "<li>No changes yet</li>";
   if (document.querySelector("details").open) table();
 }
@@ -167,9 +168,9 @@ function render() {
 const missed = name => ticks.slice(-10).reduce((s, t) => s + t.truth - t[name].matches, 0);
 
 function table() {
-  const cols = ["Second", "Input tuples", "True matches"].concat(...["Baseline", "Adaptive"].map(n => ["batch ms", "held", "matches", "busiest", "lateness"].map(c => `${n} ${c}`)));
+  const cols = ["Time", "Input tuples", "True matches"].concat(...["Baseline", "Adaptive"].map(n => ["batch ms", "held", "matches", "busiest", "lateness"].map(c => `${n} ${c}`)));
   $("table").innerHTML = `<thead><tr>${cols.map(c => `<th scope="col">${c}</th>`).join("")}</tr></thead><tbody>` +
-    ticks.slice(-30).reverse().map(t => `<tr><td>${t.tick}</td><td>${int(t.inputRows)}</td><td>${int(t.truth)}</td>` +
+    ticks.slice(-30).reverse().map(t => `<tr><td>${at(t)}</td><td>${int(t.inputRows)}</td><td>${int(t.truth)}</td>` +
       SERIES.map(([n]) => [int(t[n].ms), int(t[n].stateRows), int(t[n].matches), times(busiest(t[n].work)), sec(t[n].latenessMs)].map(c => `<td>${c}</td>`).join("")).join("") + "</tr>").join("") + "</tbody>";
 }
 
@@ -200,8 +201,9 @@ function renderStatus() {
     labels();
   }
   if (document.activeElement !== $("fixed")) $("fixed").value = s.baselineLatenessMs;
-  $("setup").innerHTML = `Two tuples match when they share a key and are within ${s.windowMs / 1000} s. ${int(s.keys)} keys, ${s.partitions} partitions, ${s.cores} cores, Spark local mode.` +
-    (s.sparkUi && !replay ? ` <a href="${esc(s.sparkUi)}" target="_blank" rel="noopener" style="color:inherit">Open Spark UI</a>` : "");
+  $("per-batch").textContent = `for ${s.tickSeconds === 1 ? "1 second" : s.tickSeconds + " seconds"} of data`;
+  $("setup").innerHTML = `Two tuples match when they share a key and are within ${s.windowMs / 1000} s. ${int(s.keys)} keys, ${s.partitions} partitions, ${esc(s.runsOn)}.` +
+    (s.links.length && !replay ? " Open: " + s.links.map(l => `<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a>`).join(", ") : "");
 }
 
 // ---------- controls ----------

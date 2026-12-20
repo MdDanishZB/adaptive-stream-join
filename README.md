@@ -14,6 +14,36 @@ Open <http://localhost:8080>. The first build downloads Spark, so run it once be
 
 Press **Ctrl-C** to stop. If port 8080 is busy, use `./run-demo.sh --port 8090`.
 
+## Run it on Hadoop (HDFS and YARN)
+
+This starts a small Hadoop cluster in Docker and runs the same dashboard on it as a YARN application. Open Docker Desktop first, and stop the local demo.
+
+```bash
+./run-cluster-demo.sh
+```
+
+The first run downloads about 1.5 GB. After that, starting takes about 40 seconds.
+
+| Container | What it runs |
+|---|---|
+| `master` | HDFS NameNode, YARN ResourceManager |
+| `worker1`, `worker2` | HDFS DataNode, YARN NodeManager and one 2-core Spark executor each |
+| `demo` | Spark driver and dashboard |
+
+- Dashboard: <http://localhost:8080>
+- YARN: <http://localhost:8088> shows the running application
+- HDFS: <http://localhost:9870> → Utilities → Browse the file system → `/stream-join` shows Spark's checkpoints, join state and the controller's plans
+
+Stop the cluster with:
+
+```bash
+./run-cluster-demo.sh stop
+```
+
+Batches hold 2 seconds of data here instead of 1, for both joins, because HDFS and YARN add a fixed cost to every batch.
+
+**Which one to present?** The local demo is smoother and faster. The cluster demo proves the HDFS and YARN part, and its guided run takes about 4 minutes. A good order is the local demo first, then the cluster with its YARN and HDFS pages.
+
 ## Guided demo (about 3 minutes)
 
 Click **Start guided demo**. Captions on screen explain each step.
@@ -23,8 +53,8 @@ Click **Start guided demo**. Captions on screen explain each step.
 | 1. Steady load | Normal input | Green tick: both outputs are identical. Ours holds about 40% fewer tuples by the end |
 | 2. Hot key | One key gets 38% of stream R | Work per partition: one tall orange bar, level blue bars |
 | 3. Burst | Four times the input | The baseline crosses the "keeping up" line; ours stays under it |
-| 4. Splitting switched off | Same burst, our splitting off | Our tall bar comes back and our batches take longer |
-| 5. Late data | 30% of tuples arrive late | The baseline settles near 94% of matches; ours dips, then returns to 100% |
+| 4. Splitting switched off | Same burst, our splitting off | Our tall bar comes back. Batches usually get a little slower, but we still lead |
+| 5. Late data | 30% of tuples arrive late | The baseline settles near 94% of matches (95% on the cluster); ours dips, then returns to 100% |
 
 Afterwards, use the sliders to take requests from the audience.
 
@@ -40,13 +70,21 @@ This plays a recorded live run in the same dashboard, clearly labelled as a reco
 ./run-demo.sh --replay recordings/guided-demo.tsv
 ```
 
+For the cluster run, which then needs no Docker either:
+
+```bash
+./run-demo.sh --replay recordings/cluster-demo.tsv
+```
+
 Every live session is also recorded in `.runtime/recordings/`.
 
 ## Questions you may get
 
 **Is this real Spark?** Yes. Both joins are Structured Streaming queries, and the numbers come from their actual batches. "Open Spark UI" shows the jobs.
 
-**Is it running on a cluster?** No. It uses Spark's local mode with 4 cores and an in-memory source. HDFS, YARN and Kafka are the next stage.
+**Is it running on a cluster?** Both ways work. `./run-demo.sh` uses Spark's local mode. `./run-cluster-demo.sh` runs it on HDFS and YARN with two workers. Those workers are containers on one laptop, so it shows the software working on a cluster, not the speed of separate machines.
+
+**Where does the input come from?** A generator in the Spark driver, so that rate, skew and lateness can be changed live. It is not read from HDFS or Kafka.
 
 **Is the comparison fair?** Both joins get the same tuples, cores, partitions, state store and sink. They run one after the other, so they never compete for the CPU, and swap order every batch.
 
@@ -54,7 +92,7 @@ Every live session is also recorded in `.runtime/recordings/`.
 
 **How do you know the output is right?** A separate calculation finds the true result for every batch. The count and a fingerprint of all pairs must match exactly.
 
-**What are the downsides?** When data suddenly turns late, our join loses some matches until it adapts. Waiting longer for late tuples then means holding more data than the baseline.
+**What are the downsides?** When data suddenly turns late, our join loses some matches until it adapts. In a short spell of late data it can lose more in total than the baseline does. Waiting longer for late tuples then means holding more data than the baseline.
 
 ## How it works
 
@@ -67,7 +105,8 @@ Every live session is also recorded in `.runtime/recordings/`.
 | `core/` | Join logic, routing, controller and data generator, without Spark |
 | `spark-jobs/` | Both joins as Spark queries |
 | `demo/` | Dashboard and its server |
-| `recordings/` | Backup recording |
+| `docker/` | The Hadoop cluster |
+| `recordings/` | Backup recordings |
 
 See [BUILD_PLAN.md](BUILD_PLAN.md) for the design and what comes next.
 

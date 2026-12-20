@@ -27,5 +27,7 @@ final case class GuideView(step: Int, steps: Int, title: String, caption: String
 /** Phases: starting, warming, running, paused, error. */
 final case class StatusView(
     mode: String, phase: String, message: String, workload: Workload, features: Features,
-    baselineLatenessMs: Long, windowMs: Long, partitions: Int, keys: Int, cores: Int,
-    guide: Option[GuideView], sparkUi: Option[String])
+    baselineLatenessMs: Long, windowMs: Long, partitions: Int, keys: Int, tickSeconds: Int, runsOn: String,
+    guide: Option[GuideView], links: Seq[Link])
+
+final case class Link(label: String, url: String)

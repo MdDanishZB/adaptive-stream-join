@@ -6,7 +6,7 @@ Source: `spa_el.pdf` (SPA Lab EL, AI372IA, 8 slides). Slide numbers are cited wh
 
 ## 0. Status: demo prototype first
 
-The priority is a prototype with a UI that is ready to demo. It is built and runs with `./run-demo.sh`; see [README.md](README.md).
+The priority is a prototype with a UI that is ready to demo. It is built and runs with `./run-demo.sh`, or on HDFS and YARN with `./run-cluster-demo.sh`; see [README.md](README.md).
 
 | Part | State |
 |---|---|
@@ -14,13 +14,15 @@ The priority is a prototype with a UI that is ready to demo. It is built and run
 | Baseline: Spark's built-in stream-stream join | Built and tested |
 | True result computed alongside, every batch checked against it | Built and tested |
 | Live dashboard, five-step guided demo, backup recording | Built |
-| HDFS, YARN and Kafka (Docker cluster) | **Not started.** The prototype runs Spark in local mode with an in-memory source |
+| HDFS and YARN (Docker cluster, two workers) | Built. Guided demo run on it; every in-order batch matched the true result |
+| Kafka | Not started, and not in the deck. Input comes from a generator in the driver |
 | Real dataset, benchmark harness, scaling runs | Not started |
 
 **Changes from the original plan, based on measurements on this laptop:**
 
 - **State store:** Spark's default store is used for both systems, not RocksDB. RocksDB made the baseline up to twice as slow and ours no faster, so it would have flattered our operator.
 - **S is mildly skewed** (one fifth of R's exponent) instead of uniform. With uniform S, splitting made no measurable difference to batch time.
+- **Cluster size:** two workers with one 2-core executor each, not four 1-core executors. Docker has 7.7 GB on this laptop and the cluster used about 5.5 GB. The scaling test will need smaller executors.
 - **Clean-up timers:** the controller's watermark is passed to Spark as a column, so Spark's own event-time timers follow it.
 
 **What the measurements say (median batch time, Zipf 1.5 on R, 4 cores):**
@@ -31,7 +33,22 @@ The priority is a prototype with a UI that is ready to demo. It is built and run
 | 10,000/s | 714 ms | 309 ms | 348 ms |
 | 20,000/s | 1,920 ms | 632 ms | 441 ms |
 
-Each figure comes from one short run, so treat it as a guide, not a benchmark result. Two conclusions matter for the report:
+Each figure comes from one short run, so treat it as a guide, not a benchmark result.
+
+**On HDFS and YARN** (one guided run, 2-second batches, median batch time):
+
+| Step | Baseline | Ours |
+|---|---:|---:|
+| Steady load | 1,207 ms | 1,031 ms |
+| Hot key | 1,160 ms | 647 ms |
+| Burst, 20,000/s | 3,394 ms | 938 ms |
+| Burst, splitting off | 3,834 ms | 1,234 ms |
+
+Timings vary much more here than in local mode. In an earlier run with 1-second batches, ours was no faster with splitting on than off, so the effect of splitting on the cluster still needs repeated runs.
+
+**Known weakness, measured in the late-data step:** because lateness falls to about 0.5 s in calm periods, our join loses matches when data first turns late. Over that whole 50-second step on the cluster it found 94.9% of matches against the baseline's 97.2%, although it reached 100% by the end and the baseline did not. Possible fixes are a higher minimum lateness or raising it faster.
+
+Two conclusions matter for the report:
 
 1. **Most of the speed lead comes from how our operator stores state, not from adapting.** Always show the "adaptation off" version next to the other two.
 2. **Splitting only saves time under heavy load.** Below that, it evens out the partitions but its extra copies cost about as much as it saves.
@@ -336,9 +353,9 @@ spa-el/
 ├── core/            pure Scala, no Spark: workload, panes, routing, controller (built)
 ├── spark-jobs/      baseline join, adaptive join, sink, plan store (built)
 ├── demo/            dashboard and its server (built)
-├── recordings/      backup recording of the guided demo (built)
+├── recordings/      backup recordings of the guided demo (built)
 ├── generator/       synthetic generator, dataset replayer
-├── docker/          Hadoop/Spark image, docker-compose.yml, config
+├── docker/          Hadoop/Spark image, compose.yaml, config (built)
 ├── bench/           experiment YAML files, runner, offline oracle join
 ├── analysis/        metrics loader, charts
 ├── results/         raw metrics per run, with config and git commit

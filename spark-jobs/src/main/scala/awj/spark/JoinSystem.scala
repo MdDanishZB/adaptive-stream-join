@@ -35,13 +35,17 @@ trait JoinSystem {
 
 object JoinSystem {
 
-  def session(cores: Int, partitions: Int, scratchDir: String = System.getProperty("java.io.tmpdir")): SparkSession = {
-    val spark = SparkSession.builder()
-      .master(s"local[$cores]")
-      .appName("Adaptive windowed stream join")
-      .config("spark.driver.host", "127.0.0.1")
-      .config("spark.local.dir", scratchDir)
-      .config("spark.driver.bindAddress", "127.0.0.1")
+  /** Uses the cluster chosen by spark-submit if there is one, and this machine's cores otherwise. */
+  def session(localCores: Int, partitions: Int, scratchDir: String = System.getProperty("java.io.tmpdir")): SparkSession = {
+    val builder = SparkSession.builder().appName("Adaptive windowed stream join")
+    val placed =
+      if (sys.props.contains("spark.master")) builder
+      else builder
+        .master(s"local[$localCores]")
+        .config("spark.driver.host", "127.0.0.1")
+        .config("spark.driver.bindAddress", "127.0.0.1")
+        .config("spark.local.dir", scratchDir)
+    val spark = placed
       .config("spark.sql.shuffle.partitions", partitions.toLong)
       // The state store is left at Spark's default. RocksDB made the baseline up to twice as slow here
       // and ours no faster, so it would have flattered our operator.

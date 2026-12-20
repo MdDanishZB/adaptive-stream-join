@@ -23,6 +23,7 @@ val sparkJavaOptions = Seq(
   "-Djdk.reflect.useDirectMethodHandle=false"
 )
 
+lazy val stageCluster    = taskKey[File]("Collects the jars that run-cluster-demo.sh submits to YARN")
 lazy val writeLaunchArgs = taskKey[File]("Writes the java argument file used by run-demo.sh")
 
 // Join logic, routing, controller and workload source. No Spark, so tests take seconds.
@@ -51,6 +52,14 @@ lazy val demo = project
       val args = sparkJavaOptions ++ Seq("-Xmx4g", "-cp", "\"" + cp + "\"", "awj.demo.Main")
       IO.writeLines(out, args)
       out
+    },
+    // Spark itself is already installed on the cluster, so only our three jars are needed.
+    stageCluster := {
+      val dir = target.value / "cluster"
+      Seq((core / Compile / packageBin).value, (sparkJobs / Compile / packageBin).value, (Compile / packageBin).value)
+        .zip(Seq("awj-core.jar", "awj-spark-jobs.jar", "awj-demo.jar"))
+        .foreach { case (jar, name) => IO.copyFile(jar, dir / name) }
+      dir
     }
   )
 

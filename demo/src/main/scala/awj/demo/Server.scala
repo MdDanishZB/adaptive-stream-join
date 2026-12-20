@@ -13,10 +13,10 @@ final case class SettingsRequest(
     rate: Int, zipf: Double, lateFraction: Double, meanDelayMs: Int, panes: Boolean, skew: Boolean, lateness: Boolean)
 final case class ActionRequest(action: String, baselineLatenessMs: Option[Long])
 
-/** Serves the dashboard, streams ticks to it, and accepts its controls. Reachable from this machine only. */
-final class Server(port: Int, hub: Hub, engine: Engine) {
+/** Serves the dashboard, streams ticks to it, and accepts its controls. */
+final class Server(host: String, port: Int, hub: Hub, engine: Engine) {
   private implicit val formats: Formats = Json.formats
-  private val http = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 0)
+  private val http = HttpServer.create(new InetSocketAddress(InetAddress.getByName(host), port), 0)
   private val types = Map("html" -> "text/html", "css" -> "text/css", "js" -> "text/javascript", "svg" -> "image/svg+xml")
 
   def start(): Unit = {

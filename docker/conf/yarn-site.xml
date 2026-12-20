@@ -1,0 +1,10 @@
+<?xml version="1.0"?>
+<configuration>
+  <property><name>yarn.resourcemanager.hostname</name><value>master</value></property>
+  <property><name>yarn.nodemanager.resource.memory-mb</name><value>2304</value></property>
+  <property><name>yarn.nodemanager.resource.cpu-vcores</name><value>3</value></property>
+  <property><name>yarn.scheduler.minimum-allocation-mb</name><value>128</value></property>
+  <property><name>yarn.nodemanager.vmem-check-enabled</name><value>false</value></property>
+  <property><name>yarn.nodemanager.disk-health-checker.max-disk-utilization-per-disk-percentage</name><value>98</value></property>
+  <property><name>yarn.nodemanager.env-whitelist</name><value>HADOOP_HOME,HADOOP_CONF_DIR,YARN_CONF_DIR,PATH,LANG</value></property>
+</configuration>

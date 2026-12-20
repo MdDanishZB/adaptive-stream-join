@@ -43,6 +43,7 @@ label.check { justify-content: flex-start; align-items: center; font-size: 15px;
 .check input { width: 18px; height: 18px; accent-color: var(--a); margin: 0; }
 #restart { margin-top: 8px; }
 .note { font-size: 13px; }
+.note a { color: inherit; }
 #control-error { color: var(--critical); font-size: 14px; }
 #control-error:empty { display: none; }
 
